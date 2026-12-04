@@ -640,6 +640,7 @@ function createBottomSheetMenu({ items, screens, initialScreenId }) {
       controls.closeSheet = nextControls.closeSheet;
       controls.pushHistory = nextControls.pushHistory;
     },
+    navigateToScreen,
     goBack,
   };
 }
@@ -652,16 +653,16 @@ function createCard(platform) {
           <span class="textEffect__badge-icon"><i class="${platform.icon}"></i></span>
           <span class="textEffect__badge-label">${capitalize(platform.name)}</span>
         </p>
-        <p><a href="${platform.url}" id="${platform.name}Link" target="_blank" rel="noopener noreferrer">${
+        <p><a href="${platform.url}" id="${platform.name}Link" target="_blank" rel="noopener noreferrer" title="${platform.name}/${id}"><span class="social-handle">${
     platform.name
-  }/${id}<i class="fas fa-external-link-alt"></i></a></p>
+  }/${id}</span><i class="fas fa-external-link-alt" aria-hidden="true"></i></a></p>
         </div>`;
 }
 
 function createProfile() {
   return `<section class="profile-hero">
-    <div class="profile-banner" aria-hidden="true">
-      <img class="profile-banner__image" src="/assets/images/defaultPhoto.jpg" alt="" />
+    <div class="profile-banner">
+      <img class="profile-banner__image" src="/assets/images/home-header.png" alt="An illustrated blue sky with Hindi lettering" />
       <div class="profile-banner__glow profile-banner__glow--left"></div>
       <div class="profile-banner__glow profile-banner__glow--right"></div>
       <div class="profile-banner__mesh"></div>
@@ -734,7 +735,7 @@ function mountMenu(
         resetScreens?.();
         state.lastFocusedElement?.focus?.();
       }
-    }, 220);
+    }, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 430);
   };
 
   const pushSheetHistory = () => {
@@ -848,6 +849,19 @@ function mountMenu(
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       closeSheet();
+    } else if (state.isOpen && event.key === "Tab") {
+      const focusable = [...sheet.querySelectorAll('a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter((element) => element.getClientRects().length > 0);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !sheet.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !sheet.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
     }
   });
 
@@ -871,7 +885,7 @@ function mountMenu(
     closeSheetUi();
   });
 
-  return { closeSheet, pushHistory: pushSheetHistory };
+  return { openSheet, closeSheet, pushHistory: pushSheetHistory };
 }
 
 function mountThemeToggle(toggleButton) {
@@ -890,8 +904,130 @@ function mountThemeToggle(toggleButton) {
   syncTheme();
 }
 
+function mountHomeLight(container) {
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const pointer = window.matchMedia("(hover: hover) and (pointer: fine)");
+  let frame = 0;
+  let target = null;
+  let x = 0;
+  let y = 0;
+
+  container.addEventListener("pointermove", (event) => {
+    if (motion.matches || !pointer.matches) return;
+    const card = event.target.closest(".textEffect");
+    if (!card || !container.contains(card)) return;
+    target = card;
+    x = event.clientX;
+    y = event.clientY;
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      const bounds = target.getBoundingClientRect();
+      target.style.setProperty("--light-x", `${x - bounds.left}px`);
+      target.style.setProperty("--light-y", `${y - bounds.top}px`);
+      frame = 0;
+    });
+  }, { passive: true });
+}
+
+function mountFooterParallax(footer) {
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const artwork = footer.querySelector("img");
+  let scheduled = false;
+  const update = () => {
+    scheduled = false;
+    const bounds = footer.getBoundingClientRect();
+    if (motion.matches) {
+      artwork.style.removeProperty("--parallax-offset");
+      return;
+    }
+    if (bounds.bottom < 0 || bounds.top > window.innerHeight) return;
+    const progress = Math.max(0, Math.min(1, (window.innerHeight - bounds.top) / (window.innerHeight + bounds.height)));
+    artwork.style.setProperty("--parallax-offset", `${(progress - .5) * bounds.height * .24}px`);
+  };
+  const schedule = () => {
+    if (!scheduled) {
+      scheduled = true;
+      requestAnimationFrame(update);
+    }
+  };
+  window.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("resize", schedule, { passive: true });
+  motion.addEventListener?.("change", schedule);
+  update();
+}
+
+function mountStickyHeader(profile, header, controls) {
+  const avatar = profile.querySelector(".profile-avatar-link");
+  const placeholder = document.createElement("span");
+  placeholder.className = "home-avatar-placeholder";
+  placeholder.setAttribute("aria-hidden", "true");
+  avatar.before(placeholder);
+  document.body.insertBefore(avatar, header);
+  avatar.classList.add("home-floating-avatar");
+  controls.classList.add("home-floating-controls");
+  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let scheduled = false;
+
+  const update = () => {
+    scheduled = false;
+    const anchor = placeholder.getBoundingClientRect();
+    const narrow = window.innerWidth <= 600;
+    const inset = narrow ? 16 : 20;
+    const barHeight = narrow ? 68 : 72;
+    const destinationY = (barHeight - 40) / 2;
+    const documentTop = anchor.top + window.scrollY;
+    const start = Math.max(0, documentTop - 180);
+    const end = Math.max(start + 1, documentTop - 50);
+    let progress = Math.max(0, Math.min(1, (window.scrollY - start) / (end - start)));
+    if (motion.matches) progress = progress >= .5 ? 1 : 0;
+    const eased = progress * progress * (3 - 2 * progress);
+    const lerp = (start, end) => start + (end - start) * eased;
+    const size = lerp(anchor.width, 40);
+    avatar.style.width = `${size}px`;
+    avatar.style.height = `${size}px`;
+    avatar.style.setProperty("--avatar-halo-inset", `${-10 + 7 * eased}px`);
+    avatar.style.setProperty("--avatar-orbit-opacity", String(1 - eased));
+    avatar.style.setProperty("--avatar-border-width", `${lerp(4, 1.5)}px`);
+    avatar.style.transform = `translate3d(${lerp(anchor.left, inset)}px, ${lerp(anchor.top, destinationY)}px, 0)`;
+
+    const controlsWidth = controls.offsetWidth;
+    const controlX = document.documentElement.clientWidth - inset - controlsWidth;
+    const controlY = inset - window.scrollY;
+    const barControlY = (barHeight - controls.offsetHeight) / 2;
+    controls.style.transform = `translate3d(${controlX}px, ${lerp(controlY, barControlY)}px, 0)`;
+    header.style.setProperty("--header-progress", eased);
+    const visible = progress > 0;
+    document.body.classList.toggle("home-header-visible", visible);
+    header.setAttribute("aria-hidden", String(!visible));
+  };
+  const schedule = () => {
+    if (!scheduled) {
+      scheduled = true;
+      requestAnimationFrame(update);
+    }
+  };
+  window.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("resize", schedule, { passive: true });
+  motion.addEventListener?.("change", schedule);
+  update();
+}
+
 function renderHomePage() {
   const fragment = document.createDocumentFragment();
+
+  const space = document.createElement("div");
+  space.className = "home-space";
+  space.setAttribute("aria-hidden", "true");
+  space.innerHTML = `<div class="home-space__stars"></div>
+    <div class="home-space__planet"></div>
+    <div class="home-space__rocket"><span class="home-space__trail"></span>
+      <svg viewBox="0 0 48 48" width="48" height="48" focusable="false" aria-hidden="true">
+        <path d="M15 31C14 23 20 10 34 5c2 14-6 24-14 27l-5-1Z" fill="#c6e8ff" stroke="#81bcf5" stroke-width="1.5"/>
+        <circle cx="26" cy="16" r="3.5" fill="#376da7" stroke="#e4f5ff" stroke-width="1"/>
+        <path d="M15 22 9 26l-2 7 9-2M24 30l-3 8 7-4 2-8" fill="#6faae5" stroke="#a4d5ff" stroke-width="1"/>
+        <path d="M17 33c-1 4-3 7-7 9 1-4 3-7 5-9" fill="#b9e5ff"/>
+      </svg>
+    </div>`;
 
   const topControls = document.createElement("div");
   topControls.className = "top-controls";
@@ -934,6 +1070,7 @@ function renderHomePage() {
     backButton,
     resetScreens,
     bindControls,
+    navigateToScreen,
     goBack,
   } = createBottomSheetMenu({
     items: navigationMenuItems,
@@ -948,18 +1085,64 @@ function renderHomePage() {
   const collections = document.createElement("div");
   collections.classList.add("collections");
 
+  const compactHeader = document.createElement("header");
+  compactHeader.className = "home-sticky-header";
+  compactHeader.setAttribute("aria-label", "Profile");
+  compactHeader.setAttribute("aria-hidden", "true");
+  compactHeader.inert = true;
+  const compactName = document.createElement("span");
+  compactName.className = "home-sticky-name";
+  compactName.textContent = profileDetails.name;
+  compactHeader.append(compactName);
+
   socialPlatforms.forEach((platform) => {
     const cardContainer = document.createElement("div");
     cardContainer.innerHTML = createCard(platform);
     collections.appendChild(cardContainer);
   });
 
+  const footerArtwork = document.createElement("div");
+  footerArtwork.className = "home-footer-art";
+  footerArtwork.setAttribute("aria-hidden", "true");
+  const footerImage = document.createElement("img");
+  footerImage.src = "/assets/images/home-footer-landscape.png";
+  footerImage.alt = "";
+  footerImage.loading = "lazy";
+  footerImage.decoding = "async";
+  footerArtwork.append(footerImage);
+
+  const dock = document.createElement("nav");
+  dock.className = "home-dock";
+  dock.setAttribute("aria-label", "Quick navigation");
+  const dockIcons = {
+    about: '<circle cx="12" cy="8" r="3.2"/><path d="M5 20c.4-4 2.9-6 7-6s6.6 2 7 6"/>',
+    projects: '<rect x="3.5" y="4.5" width="7" height="7" rx="2"/><rect x="13.5" y="4.5" width="7" height="7" rx="2"/><rect x="3.5" y="14.5" width="7" height="5.5" rx="2"/><rect x="13.5" y="14.5" width="7" height="5.5" rx="2"/>',
+    blog: '<path d="M5 4.5h11a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3v-12Z"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/>',
+    contact: '<path d="M3.5 11.5 20.5 4l-4.8 16-4.1-6.1-8.1-2.4Z"/><path d="m11.6 13.9 8.9-9.9"/>',
+  };
+  const dockButtons = navigationMenuItems.filter(item => item.screenId && dockIcons[item.screenId]);
+  dockButtons.forEach((item) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "home-dock__item";
+    button.dataset.destination = item.screenId;
+    button.title = item.title;
+    button.setAttribute("aria-label", item.title);
+    button.setAttribute("aria-haspopup", "dialog");
+    button.innerHTML = `<span class="home-dock__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${dockIcons[item.screenId]}</svg></span>`;
+    button.addEventListener("click", () => {
+      openSheet();
+      navigateToScreen(item.screenId);
+    });
+    dock.append(button);
+  });
+
   topControls.append(themeToggle, menuTrigger);
 
-  fragment.append(topControls, overlay, profileContainer, collections);
+  fragment.append(space, compactHeader, topControls, overlay, profileContainer, collections, footerArtwork, dock);
   rootElement.appendChild(fragment);
 
-  const { closeSheet, pushHistory } = mountMenu(
+  const { openSheet, closeSheet, pushHistory } = mountMenu(
     menuTrigger,
     overlay,
     sheet,
@@ -973,6 +1156,9 @@ function renderHomePage() {
   bindControls({ closeSheet, pushHistory });
 
   mountThemeToggle(themeToggle);
+  mountHomeLight(collections);
+  mountStickyHeader(profileContainer, compactHeader, topControls);
+  mountFooterParallax(footerArtwork);
 }
 
 renderHomePage();
